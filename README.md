@@ -4,7 +4,7 @@ Sustainability reports of large companies are full of sentences like "Scope 2 em
 
 ## Summary
 
-I built a test set of 49 real claims from the FY2025 reports of 10 European companies, and I added 125 synthetic errors to it, and all of them were labeled by hand. 7 of the real claims look inconsistent with their own tables, and 3 of these are clear. A rule-based baseline gets 66% of the items right, while two OpenAI models get 97 to 100% (mean of three runs). The small model is almost as accurate as the large one at about a twentieth of the cost, but it changes its answer between runs on 3 to 5% of the items. When the small model is run three times and only the 6 of 174 items where the answers differ are sent to a person, only 1 error would be left if the person corrects them (signify_01, which is wrong in all three runs), while a single run makes 3 to 7 errors. I simulated this with the gold labels, so no person actually checked these items.
+I built a test set of 49 real claims from the FY2025 reports of 10 European companies, and I added 125 synthetic errors to it, and all of them were labeled by hand. 7 of the real claims look inconsistent with their own tables, and 3 of these are clear. A rule-based baseline gets 66% of the items right, while two OpenAI models get 97 to 100% (mean of three runs). The small model is almost as accurate as the large one at about a twentieth of the cost, but it changes its answer between runs on 3 to 5% of the items. When the small model is run three times and only the 6 of 174 items where the answers differ are checked by a person, 1 error would be left, while a single run makes 3 to 7 errors (simulated with the gold labels). In a second part, I removed the given table and built an agent that has to find the table in the PDF by itself. On the 49 real claims it got 93.2% right (mean of three runs), which is almost the same as the 93.9% of the small model when it gets the right table.
 
 ## What I did
 
@@ -68,7 +68,7 @@ These results come from a small and fairly easy test set, so they are only a sta
 
 ## Error analysis
 
-I read every wrong answer in run 1, and the full analysis is in [notes/03_error_analysis.md](notes/03_error_analysis.md). None of the 19 errors (prompt v2, run 1) seem to come from a calculation mistake. Mode A does not give any reasoning, so for its 3 errors this is a best guess. I put the errors into five groups:
+I read every wrong answer in run 1, and the full analysis is in [notes/03_error_analysis.md](notes/03_error_analysis.md). None of the 19 errors seem to come from a calculation mistake, and I put them into five groups:
 
 | group | errors | example |
 |---|---|---|
@@ -82,21 +82,33 @@ The answers that change between runs are also mostly on these same hard items.
 
 ## How the prompt changed
 
-I changed the prompt two times, and I kept every version in [prompts/history/](prompts/history/). Version v0 was used in a pilot with 5 items. In this pilot, all three modes failed on one claim because of its "despite rising demand" part, and this happened because I had never written down that causes are not checked, so I added this rule in v1. Version v1 was used in the first full run with luna. After this run, an audit found some more rules that I had used while labeling but had never written down, mainly about target remarks, numbers inside cause parts and vague size words, and these rules went into v2. No gold label changed.
+I changed the prompt two times, and I kept every version in [prompts/history/](prompts/history/). The second change added rules that I had used while labeling but had never written down, and I made it after I had seen the results of the first full run. This is why [results/summary.md](results/summary.md) also reports the scores without the 7 items that this change was aimed at. No gold label changed.
 
-Since I wrote v2 after I had seen the v1 results, `results/summary.md` reports the 7 items that v2 was aimed at separately and also gives the scores without them. The v1 results are kept in `results/llm/v1/`. For luna, v1 and v2 differ on only a few items in each mode (exact McNemar p of 0.69, 1.00 and 1.00 for A, B and C), and this is about as many items as change between two runs.
+## Second part: an agent that finds the table
+
+In the first part, every claim came with its table, which I had found by hand. A reporting team does not have this table ready, so in the second part I gave the small model (gpt-6-luna) only the claim and the name of the report, and three tools to work with the PDF. The first tool searches the pages with keywords, the second gives the full text of one page, and the third is for the final answer, where the model also has to name the pages and the table rows it used. The model decides by itself what to search for and which pages to read, with at most 10 tool calls for each claim. The prompt has the same labels and rules as mode A. I ran it three times on the 49 real claims, and the full write-up is in [notes/04_agent.md](notes/04_agent.md).
+
+| System | Correct (mean of 3 runs) |
+|---|---|
+| Agent, finds the table itself | 93.2% |
+| Mode A, gets the right table, same 49 claims | 93.9% |
+| Always CONSISTENT | 67.3% |
+
+A single search with the text of the claim puts a page with the right table in the top 5 for only 63% of the claims, because it mostly finds the page where the claim is written. The agent read a right page for 94% of the claims, since it searches more than once and with words that look like table rows. All 10 wrong answers (of 147) are CANNOT_VERIFY on claims that are CONSISTENT, so the agent was sometimes too careful but it never said that a claim matches or does not match the table when this was not true. Half of these errors happened because the agent did not read the page it needed, and the other half because it read the right table but did not follow a rule, the same "too cautious" problem as in the first part. Checking only the 5 claims whose label changed between the runs would leave 1 error per run.
+
+To score the search, I needed a list of right pages for every claim, which I made with a script, checked by hand, and had reviewed two more times (`data/gold_pages.csv`). This showed that the same table is often printed more than once in a report, and the agent even found one table that I had missed.
 
 ## Limits
 
-This project has some limits. There are only 49 real claims and 7 possible inconsistencies, so one item can change the recall a lot. I labeled everything myself, and there is no second annotator. The large model reaches the ceiling, which means that this set cannot show the differences between strong models. In addition, the right table is given with each claim, while in practice the hard part is finding that table in a report of up to 350 pages, and this is not tested here. The models do not accept temperature 0, so they run at their default temperature. Also, the reports are public, so the models may have seen them during training. More details are in [notes/02_known_limits.md](notes/02_known_limits.md).
+This project has some limits. There are only 49 real claims and 7 possible inconsistencies, so one item can change the recall a lot. I labeled everything myself, and there is no second annotator. The large model reaches the ceiling, which means that this set cannot show the differences between strong models. In addition, the right table is given with each claim in the first part. The second part tests finding the table, but only on the 49 real claims, and the right pages were decided by me. The models do not accept temperature 0, so they run at their default temperature. Also, the reports are public, so the models may have seen them during training. More details are in [notes/02_known_limits.md](notes/02_known_limits.md).
 
 ## Next step
 
-Because the test set is too easy for the large model, it cannot show real differences between the models or the modes. The most useful next step is to remove the given table and let the system first find the right table in the full report and then check the claim, and to measure how much the accuracy drops. Even 2 or 3 full reports would give a first idea.
+Because the test set is too easy for the large model, it cannot show real differences between the models or the modes. The agent in the second part shows that finding the table is possible, but I did not change its prompt or tools after the full runs, so that the results are not tuned on the same claims. The next step is to make the small changes listed at the end of [notes/04_agent.md](notes/04_agent.md), such as a clearer rule for target remarks, and then test the agent on new claims and new reports, including synthetic errors.
 
 ## Cost
 
-Each request has about 800 input tokens in modes A and B and about 1,500 in mode C. The replies are under 10 tokens in mode A and up to about 300 in modes B and C. One full run of both models in all three modes costs about $1.20, and luna alone costs about ten cents (based on the bill after the first luna run). All runs together, which are the pilot, v1 and the three runs of v2, were about 3,700 requests and cost $3.72.
+One run of the small model in all three modes on the 174 items costs about ten cents, and one run of the agent on the 49 real claims costs about the same. All runs in this project together cost about $4.
 
 ## Repository
 
@@ -106,7 +118,7 @@ Each request has about 800 input tokens in modes A and B and about 1,500 in mode
 | `data/perturbed.csv` | the 125 synthetic items, all checked by hand |
 | `data/perturbed_removed.csv` | the 5 synthetic items that were removed after the hand check, with reasons |
 | `data/gold_set_extra.csv` | 22 extra Prosus and Signify claims that I collected while learning the task, not used in the evaluation |
-| `notes/` | labeling guidelines, climate page index, known limits and error analysis |
+| `notes/` | labeling guidelines, climate page index, known limits, error analysis and the agent write-up |
 | `prompts/` | the current prompts, and the earlier versions in `history/` |
 | `scripts/00_find_climate_pages.py` | finds the climate pages in each PDF |
 | `scripts/02_make_perturbations.py` | makes the synthetic items |
@@ -114,7 +126,13 @@ Each request has about 800 input tokens in modes A and B and about 1,500 in mode
 | `scripts/04_run_llm.py` | sends the prompts to the OpenAI API and saves the replies |
 | `scripts/mode_c.py` | turns the mode C facts into a label |
 | `scripts/05_evaluate.py` | computes all scores and writes `results/summary.md` and `results/errors.csv` |
-| `results/` | the baseline output, all model replies and the summary |
+| `scripts/agent_tools.py` | reads the PDF pages and has the search and read tools of the agent |
+| `scripts/06_gold_pages_review.py` | makes the list of right pages for each claim (`data/gold_pages.csv`) and a file to check it by hand |
+| `scripts/06_retrieval_baseline.py` | searches once with the claim text and checks if a right page is found |
+| `scripts/07_agent.py` | the agent, which sends the claims to the OpenAI API and saves every tool call |
+| `scripts/08_evaluate_agent.py` | computes the agent scores and writes `results/agent_summary.md` and `results/agent_errors.csv` |
+| `data/key_rows.csv`, `data/gold_pages*.csv` | the table rows each claim needs and the right PDF pages for the agent |
+| `results/` | the baseline output, all model replies and the summary, and in `results/agent/` every agent run |
 | `tests/` | tests for the baseline and mode C |
 
 There is no script 01, because I made the gold set by hand.
@@ -138,7 +156,7 @@ The model replies are already in `results/llm/`, so the evaluation runs without 
 python3 scripts/04_run_llm.py --model gpt-6-luna --mode A --run 4
 ```
 
-Note that `05_evaluate.py` only reads runs 1 to 3. The report PDFs are not included in this repository, but they are public on the website of each company.
+Note that `05_evaluate.py` only reads runs 1 to 3. The agent results can be scored again without an API key with `python3 scripts/08_evaluate_agent.py --setup d63222c40fe1`, and the agent itself runs with `python3 scripts/07_agent.py --run 4`. The agent tools and `06_retrieval_baseline.py` need the report PDFs in a folder called `reports/` and `pdftotext`. The report PDFs are not included in this repository, but they are public on the website of each company.
 
 ## License
 
