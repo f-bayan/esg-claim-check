@@ -1,0 +1,46 @@
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Get the code
+        uses: actions/checkout@v6
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.10"
+          cache: pip
+
+      - name: Install requirements
+        run: pip install -r requirements.txt
+
+      - name: Unit tests
+        run: |
+          python tests/test_baseline.py
+          python tests/test_mode_c.py
+
+      - name: Rebuild the data, baseline and scores
+        run: |
+          python scripts/02_make_perturbations.py
+          python scripts/03_baseline.py
+          python scripts/05_evaluate.py
+          python scripts/08_evaluate_agent.py --setup d63222c40fe1
+          python scripts/08_evaluate_agent.py --setup d63222c40fe1 --alt-labels
+
+      - name: Check that the rebuilt files match the committed results
+        run: |
+          git diff --exit-code
+          test -z "$(git status --porcelain)" || { git status --porcelain; exit 1; }
